@@ -16,6 +16,41 @@ export function getUserReviewsStorageKey(userId: string | null): string {
   return userId ? `german_reviews_${userId}` : 'german_reviews_guest';
 }
 
+export function getUserImportantStorageKey(userId: string): string {
+  return `german_important_${userId}`;
+}
+
+/**
+ * Get locally cached important word IDs for a logged-in user.
+ * Returns an empty set when no user is logged in.
+ */
+export function getLocalImportantIds(userId: string | null): Set<string> {
+  if (!userId) return new Set();
+  try {
+    const raw = localStorage.getItem(getUserImportantStorageKey(userId));
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        return new Set(arr);
+      }
+    }
+  } catch (err) {
+    console.error('Error loading local important IDs:', err);
+  }
+  return new Set();
+}
+
+/**
+ * Save important word IDs locally for a logged-in user.
+ */
+export function saveLocalImportantIds(ids: Set<string>, userId: string): void {
+  try {
+    localStorage.setItem(getUserImportantStorageKey(userId), JSON.stringify(Array.from(ids)));
+  } catch (err) {
+    console.error('Error saving local important IDs:', err);
+  }
+}
+
 /**
  * Get locally stored mastered word IDs for a specific user (or guest)
  */
@@ -104,7 +139,11 @@ export function saveLocalReviews(reviews: Record<string, WordReviewData>, userId
  */
 export function subscribeToCloudProgress(
   userId: string,
-  onUpdate: (masteredIds: Set<string>, reviews: Record<string, WordReviewData>) => void
+  onUpdate: (
+    masteredIds: Set<string>,
+    reviews: Record<string, WordReviewData>,
+    importantIds: Set<string>
+  ) => void
 ): () => void {
   const userRef = doc(db, 'users', userId);
 
@@ -118,6 +157,10 @@ export function subscribeToCloudProgress(
           Array.isArray(rawMastered) ? rawMastered : Object.keys(data.mastered || {})
         );
         const cloudReviews = (data.reviews as Record<string, WordReviewData>) || {};
+        const hasCloudImportant = Array.isArray(data.importantIds);
+        const cloudImportantSet = new Set<string>(
+          hasCloudImportant ? data.importantIds : Array.from(getLocalImportantIds(userId))
+        );
 
         // Merge any offline additions from this device for this user
         const localSet = getLocalMasteredIds(userId);
@@ -131,14 +174,16 @@ export function subscribeToCloudProgress(
 
         // Save isolated to this user's storage
         saveLocalMasteredIds(cloudSet, userId);
+        saveLocalImportantIds(cloudImportantSet, userId);
         const mergedReviews = { ...getLocalReviews(userId), ...cloudReviews };
         saveLocalReviews(mergedReviews, userId);
 
-        if (changed) {
+        if (changed || (!hasCloudImportant && cloudImportantSet.size > 0)) {
           setDoc(
             userRef,
             {
               masteredIds: Array.from(cloudSet),
+              ...(hasCloudImportant ? {} : { importantIds: Array.from(cloudImportantSet) }),
               updatedAt: serverTimestamp(),
             },
             { merge: true }
@@ -147,17 +192,19 @@ export function subscribeToCloudProgress(
           });
         }
 
-        onUpdate(cloudSet, mergedReviews);
+        onUpdate(cloudSet, mergedReviews, cloudImportantSet);
       } else {
         // Document doesn't exist yet for this user in Firestore
         // Initial setup for this user: use any existing offline progress for this user
         const localSet = getLocalMasteredIds(userId);
         const localReviews = getLocalReviews(userId);
+        const localImportant = getLocalImportantIds(userId);
 
         setDoc(
           userRef,
           {
             masteredIds: Array.from(localSet),
+            importantIds: Array.from(localImportant),
             reviews: localReviews,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -168,15 +215,71 @@ export function subscribeToCloudProgress(
         });
 
         saveLocalMasteredIds(localSet, userId);
-        onUpdate(localSet, localReviews);
+        saveLocalImportantIds(localImportant, userId);
+        onUpdate(localSet, localReviews, localImportant);
       }
     },
     (error) => {
       console.warn('Firestore subscription error (check Firestore Security Rules):', error);
       // Fallback to this user's local cache
-      onUpdate(getLocalMasteredIds(userId), getLocalReviews(userId));
+      onUpdate(getLocalMasteredIds(userId), getLocalReviews(userId), getLocalImportantIds(userId));
     }
   );
+}
+
+/**
+ * Toggle or set a word as important for later revision (logged-in users only)
+ */
+export async function syncWordImportant(
+  userId: string,
+  wordId: string,
+  isImportant: boolean,
+  currentImportant: Set<string>
+): Promise<Set<string>> {
+  const nextSet = new Set(currentImportant);
+  if (isImportant) {
+    nextSet.add(wordId);
+  } else {
+    nextSet.delete(wordId);
+  }
+
+  saveLocalImportantIds(nextSet, userId);
+
+  try {
+    const userRef = doc(db, 'users', userId);
+    await setDoc(
+      userRef,
+      {
+        importantIds: Array.from(nextSet),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn('Failed to sync important word status to Firestore (check Security Rules):', err);
+  }
+
+  return nextSet;
+}
+
+/**
+ * Clear all saved important words for a logged-in user
+ */
+export async function clearUserImportantWords(userId: string): Promise<void> {
+  saveLocalImportantIds(new Set(), userId);
+  try {
+    const userRef = doc(db, 'users', userId);
+    await setDoc(
+      userRef,
+      {
+        importantIds: [],
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn('Failed to clear important words in Firestore:', err);
+  }
 }
 
 /**

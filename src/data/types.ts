@@ -63,6 +63,6 @@ export interface WordReviewData {
 
 export type VocabularyItem = VocabularyWord;
 
-export type StudyMode = 'cards' | 'flashcards' | 'quiz';
-export type TestFilterMode = 'all' | 'remembered' | 'unlearned';
+export type StudyMode = 'cards' | 'flashcards' | 'quiz' | 'game' | 'important';
+export type TestFilterMode = 'all' | 'remembered' | 'unlearned' | 'important';
 export type CategoryFilter = 'all' | 'noun' | 'verb' | 'adjective' | 'other';

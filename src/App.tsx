@@ -7,7 +7,10 @@ import {
   LogIn,
   LogOut,
   CheckCircle2,
-  GraduationCap
+  GraduationCap,
+  Bookmark,
+  Gamepad2,
+  Lock
 } from 'lucide-react';
 import { levels, topicById } from './data/vocabData';
 import type { LevelKey, StudyMode, TopicData, VocabularyWord } from './data/types';
@@ -15,8 +18,11 @@ import { useAuth } from './services/useAuth';
 import {
   getLocalMasteredIds,
   saveLocalMasteredIds,
+  getLocalImportantIds,
   subscribeToCloudProgress,
   syncWordRemembered,
+  syncWordImportant,
+  clearUserImportantWords,
   recordQuizResult,
   resetAllUserProgress,
 } from './services/progressService';
@@ -26,10 +32,13 @@ import { TopicSelector } from './components/TopicSelector';
 import { TopicView } from './components/TopicView';
 import { FlashcardDeck } from './components/FlashcardDeck';
 import { QuizMode } from './components/QuizMode';
+import { ImportantWordsView } from './components/ImportantWordsView';
+import { TopicQuizGame } from './components/TopicQuizGame';
 import './App.css';
 
 function App() {
   const { user, openAuthModal, logout, pendingWordId, clearPendingWord } = useAuth();
+  const isLoggedIn = Boolean(user);
 
   // Active level: Beginner (A1-A2) or Intermediate (B1-B2)
   const [levelKey, setLevelKey] = useState<LevelKey>(() => {
@@ -46,14 +55,23 @@ function App() {
 
   // Study mode
   const [mode, setMode] = useState<StudyMode>('cards');
+  const [gameUseImportant, setGameUseImportant] = useState(false);
 
   // Translation direction
   const [isReverse, setIsReverse] = useState<boolean>(() => {
     return localStorage.getItem('german_vocab_reverse') === 'true';
   });
 
-  // Mastered words set (isolated per user)
-  const [masteredIds, setMasteredIds] = useState<Set<string>>(() => getLocalMasteredIds(user?.uid || null));
+  // Mastered words & important words (separated cleanly between guest and logged-in user)
+  const [guestMasteredIds, setGuestMasteredIds] = useState<Set<string>>(() => getLocalMasteredIds(null));
+  const [cloudMasteredIds, setCloudMasteredIds] = useState<Set<string>>(new Set());
+  const [cloudImportantIds, setCloudImportantIds] = useState<Set<string>>(new Set());
+
+  const masteredIds = user ? cloudMasteredIds : guestMasteredIds;
+  const importantIds = useMemo(
+    () => (user ? cloudImportantIds : new Set<string>()),
+    [user, cloudImportantIds]
+  );
 
   // Save level and reverse direction preferences
   useEffect(() => {
@@ -66,48 +84,81 @@ function App() {
 
   // Subscribe to Firebase Firestore progress when user is logged in
   useEffect(() => {
-    if (!user) {
-      // When logged out, reset in-memory state to guest local storage
-      setMasteredIds(getLocalMasteredIds(null));
-      return;
-    }
+    if (!user) return;
 
-    // Immediately load this user's local cache
-    setMasteredIds(getLocalMasteredIds(user.uid));
-
-    // Subscribe to cloud updates for this specific user
-    const unsubscribe = subscribeToCloudProgress(user.uid, (cloudMastered) => {
-      setMasteredIds(new Set(cloudMastered));
+    // Seed immediately from this user's local cache via microtask, then subscribe to live Firestore updates
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) {
+        setCloudMasteredIds(getLocalMasteredIds(user.uid));
+        setCloudImportantIds(getLocalImportantIds(user.uid));
+      }
     });
 
-    return () => unsubscribe();
+    const unsubscribe = subscribeToCloudProgress(user.uid, (cloudMastered, _reviews, cloudImportant) => {
+      if (!cancelled) {
+        setCloudMasteredIds(new Set(cloudMastered));
+        setCloudImportantIds(new Set(cloudImportant));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, [user]);
 
   // Toggle master status (works both offline/guest and logged in)
   const handleToggleMaster = useCallback(async (wordId: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
 
-    const isCurrentlyRemembered = masteredIds.has(wordId);
+    const currentSet = user ? cloudMasteredIds : guestMasteredIds;
+    const isCurrentlyRemembered = currentSet.has(wordId);
     const updated = await syncWordRemembered(
       user ? user.uid : null,
       wordId,
       !isCurrentlyRemembered,
-      masteredIds
+      currentSet
     );
-    setMasteredIds(updated);
-  }, [user, masteredIds]);
+    if (user) {
+      setCloudMasteredIds(updated);
+    } else {
+      setGuestMasteredIds(updated);
+    }
+  }, [user, cloudMasteredIds, guestMasteredIds]);
 
-  // Handle pending action after authentication
+  // Toggle important word status (strictly for logged-in users)
+  const handleToggleImportant = useCallback(async (wordId: string, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+
+    if (!user) {
+      openAuthModal('Sign in to mark and save important words for later revision!', wordId);
+      return;
+    }
+
+    const isCurrentlyImportant = cloudImportantIds.has(wordId);
+    const updated = await syncWordImportant(
+      user.uid,
+      wordId,
+      !isCurrentlyImportant,
+      cloudImportantIds
+    );
+    setCloudImportantIds(updated);
+  }, [user, cloudImportantIds, openAuthModal]);
+
+  // Handle pending important word bookmark after authentication
   useEffect(() => {
     if (user && pendingWordId) {
       const targetId = pendingWordId;
       clearPendingWord();
       const timer = setTimeout(() => {
-        handleToggleMaster(targetId);
+        if (!cloudImportantIds.has(targetId)) {
+          syncWordImportant(user.uid, targetId, true, cloudImportantIds).then(setCloudImportantIds);
+        }
       }, 0);
       return () => clearTimeout(timer);
     }
-  }, [user, pendingWordId, handleToggleMaster, clearPendingWord]);
+  }, [user, pendingWordId, cloudImportantIds, clearPendingWord]);
 
   // Switch level
   const handleSelectLevel = (newLevel: LevelKey) => {
@@ -136,7 +187,11 @@ function App() {
   const handleRememberWord = async (wordId: string) => {
     if (!masteredIds.has(wordId)) {
       const updated = await syncWordRemembered(user ? user.uid : null, wordId, true, masteredIds);
-      setMasteredIds(updated);
+      if (user) {
+        setCloudMasteredIds(updated);
+      } else {
+        setGuestMasteredIds(updated);
+      }
     }
   };
 
@@ -144,7 +199,11 @@ function App() {
   const handleUnrememberWord = async (wordId: string) => {
     if (masteredIds.has(wordId)) {
       const updated = await syncWordRemembered(user ? user.uid : null, wordId, false, masteredIds);
-      setMasteredIds(updated);
+      if (user) {
+        setCloudMasteredIds(updated);
+      } else {
+        setGuestMasteredIds(updated);
+      }
     }
   };
 
@@ -153,20 +212,32 @@ function App() {
     await recordQuizResult(user ? user.uid : null, wordId, passed);
   };
 
-  // Reset all progress
+  // Reset all mastered progress
   const handleResetProgress = async () => {
     if (window.confirm('Reset all remembered words? This will clear your progress across all topics.')) {
       await resetAllUserProgress(user ? user.uid : null);
-      setMasteredIds(new Set());
+      if (user) {
+        setCloudMasteredIds(new Set());
+      } else {
+        setGuestMasteredIds(new Set());
+      }
     }
+  };
+
+  const handleClearAllImportant = async () => {
+    if (!user) return;
+    await clearUserImportantWords(user.uid);
+    setCloudImportantIds(new Set());
   };
 
   const handleLogout = async () => {
     if (user) {
-      saveLocalMasteredIds(masteredIds, user.uid);
+      saveLocalMasteredIds(cloudMasteredIds, user.uid);
     }
     await logout();
-    setMasteredIds(getLocalMasteredIds(null));
+    setCloudMasteredIds(new Set());
+    setCloudImportantIds(new Set());
+    setGuestMasteredIds(getLocalMasteredIds(null));
   };
 
   return (
@@ -313,6 +384,28 @@ function App() {
               <HelpCircle size={18} />
               <span>Test & Retention</span>
             </button>
+            <button
+              type="button"
+              className={`mode-btn ${mode === 'game' ? 'active' : ''}`}
+              onClick={() => {
+                setGameUseImportant(false);
+                setMode('game');
+              }}
+            >
+              <Gamepad2 size={18} />
+              <span>Quiz Game (5s)</span>
+            </button>
+            <button
+              type="button"
+              className={`mode-btn ${mode === 'important' ? 'active' : ''}`}
+              onClick={() => setMode('important')}
+              title={isLoggedIn ? 'Revise your saved important words' : 'Sign in to use Saved Important Words'}
+            >
+              {isLoggedIn ? <Bookmark size={17} /> : <Lock size={16} />}
+              <span>
+                Saved Words{isLoggedIn ? ` (${importantIds.size})` : ''}
+              </span>
+            </button>
 
             {masteredIds.size > 0 && (
               <button
@@ -327,13 +420,15 @@ function App() {
           </div>
         </div>
 
-        {/* Topic Selector */}
-        <TopicSelector
-          topics={currentLevelInfo.topics}
-          selectedTopicId={selectedTopicId}
-          onSelectTopic={(id) => setSelectedTopicId(id)}
-          masteredIds={masteredIds}
-        />
+        {/* Topic Selector (for single-topic study modes) */}
+        {(mode === 'cards' || mode === 'flashcards' || mode === 'quiz') && (
+          <TopicSelector
+            topics={currentLevelInfo.topics}
+            selectedTopicId={selectedTopicId}
+            onSelectTopic={(id) => setSelectedTopicId(id)}
+            masteredIds={masteredIds}
+          />
+        )}
 
         {/* Main Content Area */}
         <main className="main-content">
@@ -344,7 +439,10 @@ function App() {
                   key={`topic_${levelKey}_${selectedTopicId}`}
                   topic={activeTopic}
                   masteredIds={masteredIds}
+                  importantIds={importantIds}
+                  isLoggedIn={isLoggedIn}
                   onToggleMaster={handleToggleMaster}
+                  onToggleImportant={handleToggleImportant}
                   isReverse={isReverse}
                   onOpenFlashcards={() => setMode('flashcards')}
                   onOpenTest={() => setMode('quiz')}
@@ -365,7 +463,11 @@ function App() {
               key={`deck_${levelKey}_${selectedTopicId}`}
               vocabList={activeVocabList}
               masteredIds={masteredIds}
+              importantIds={importantIds}
+              isLoggedIn={isLoggedIn}
               onToggleMaster={handleToggleMaster}
+              onToggleImportant={handleToggleImportant}
+              onRequireAuth={(reason) => openAuthModal(reason)}
               isReverse={isReverse}
             />
           )}
@@ -375,10 +477,45 @@ function App() {
               key={`quiz_${levelKey}_${selectedTopicId}`}
               vocabList={activeVocabList}
               masteredIds={masteredIds}
+              importantIds={importantIds}
+              isLoggedIn={isLoggedIn}
               isReverse={isReverse}
               onRemember={handleRememberWord}
               onUnremember={handleUnrememberWord}
               onRecordResult={handleRecordQuizResult}
+              onRequireAuth={(reason) => openAuthModal(reason)}
+            />
+          )}
+
+          {mode === 'game' && (
+            <TopicQuizGame
+              key={`game_${levelKey}_${gameUseImportant ? 'imp' : 'topics'}`}
+              currentLevel={currentLevelInfo}
+              initialTopicId={selectedTopicId}
+              isReverse={isReverse}
+              isLoggedIn={isLoggedIn}
+              importantIds={importantIds}
+              onToggleImportant={handleToggleImportant}
+              onRecordResult={handleRecordQuizResult}
+              initialUseImportant={gameUseImportant}
+            />
+          )}
+
+          {mode === 'important' && (
+            <ImportantWordsView
+              isLoggedIn={isLoggedIn}
+              activeLevel={levelKey}
+              importantIds={importantIds}
+              masteredIds={masteredIds}
+              isReverse={isReverse}
+              onToggleMaster={handleToggleMaster}
+              onToggleImportant={handleToggleImportant}
+              onClearAllImportant={handleClearAllImportant}
+              onRequireAuth={(reason) => openAuthModal(reason)}
+              onStartImportantQuizGame={() => {
+                setGameUseImportant(true);
+                setMode('game');
+              }}
             />
           )}
         </main>

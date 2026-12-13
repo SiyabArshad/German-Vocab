@@ -7,7 +7,8 @@ import {
   FileText,
   Mail,
   Layers,
-  Sparkles
+  Sparkles,
+  Bookmark
 } from 'lucide-react';
 import type { TopicData, VocabularyWord, CategoryFilter } from '../data/types';
 import { VocabularyCard } from './VocabularyCard';
@@ -16,7 +17,10 @@ import { TopicRealWorldText } from './TopicRealWorldText';
 interface TopicViewProps {
   topic: TopicData;
   masteredIds: Set<string>;
+  importantIds: Set<string>;
+  isLoggedIn: boolean;
   onToggleMaster: (id: string, e: React.MouseEvent) => void;
+  onToggleImportant: (id: string, e: React.MouseEvent) => void;
   isReverse?: boolean;
   onOpenFlashcards: () => void;
   onOpenTest: () => void;
@@ -25,23 +29,32 @@ interface TopicViewProps {
 export const TopicView: React.FC<TopicViewProps> = ({
   topic,
   masteredIds,
+  importantIds,
+  isLoggedIn,
   onToggleMaster,
+  onToggleImportant,
   isReverse = false,
   onOpenFlashcards,
   onOpenTest,
 }) => {
   const [viewTab, setViewTab] = useState<'vocab' | 'context'>('vocab');
   const [activeCategory, setActiveCategory] = useState<CategoryFilter>('all');
+  const [onlyImportant, setOnlyImportant] = useState(false);
   const [topicSearch, setTopicSearch] = useState('');
 
   const masteredCount = topic.words.filter(w => masteredIds.has(w.id)).length;
+  const importantInTopicCount = isLoggedIn ? topic.words.filter(w => importantIds.has(w.id)).length : 0;
   const progressPercent = Math.round((masteredCount / topic.words.length) * 100) || 0;
 
-  // Filter words by search
+  // Filter words by search and optional important-only filter
   const filterWords = (words: VocabularyWord[]) => {
+    let result = words;
+    if (onlyImportant && isLoggedIn) {
+      result = result.filter(w => importantIds.has(w.id));
+    }
     const query = topicSearch.trim().toLowerCase();
-    if (!query) return words;
-    return words.filter(
+    if (!query) return result;
+    return result.filter(
       w =>
         w.de.toLowerCase().includes(query) ||
         w.en.toLowerCase().includes(query) ||
@@ -189,6 +202,17 @@ export const TopicView: React.FC<TopicViewProps> = ({
                   Phrases & Others ({topic.others.length})
                 </button>
               )}
+              {isLoggedIn && (
+                <button
+                  type="button"
+                  className={`cat-pill cat-important ${onlyImportant ? 'active' : ''}`}
+                  onClick={() => setOnlyImportant(prev => !prev)}
+                  title="Show only important words saved for later revision"
+                >
+                  <Bookmark size={13} fill={onlyImportant ? 'currentColor' : 'none'} />
+                  Important ({importantInTopicCount})
+                </button>
+              )}
             </div>
 
             <div className="topic-search-box">
@@ -217,7 +241,11 @@ export const TopicView: React.FC<TopicViewProps> = ({
             <div className="empty-state">
               <Search size={36} />
               <h3>No matching words found</h3>
-              <p>Try searching for a different word or clearing your filter.</p>
+              <p>
+                {onlyImportant
+                  ? 'No important words saved in this topic yet. Click the bookmark icon on any word to save it.'
+                  : 'Try searching for a different word or clearing your filter.'}
+              </p>
             </div>
           ) : (
             <div className="topic-sections-wrapper">
@@ -242,7 +270,10 @@ export const TopicView: React.FC<TopicViewProps> = ({
                         key={w.id}
                         item={w}
                         isMastered={masteredIds.has(w.id)}
+                        isImportant={isLoggedIn && importantIds.has(w.id)}
+                        isLoggedIn={isLoggedIn}
                         onToggleMaster={onToggleMaster}
+                        onToggleImportant={onToggleImportant}
                         isReverse={isReverse}
                       />
                     ))}
@@ -267,7 +298,10 @@ export const TopicView: React.FC<TopicViewProps> = ({
                         key={w.id}
                         item={w}
                         isMastered={masteredIds.has(w.id)}
+                        isImportant={isLoggedIn && importantIds.has(w.id)}
+                        isLoggedIn={isLoggedIn}
                         onToggleMaster={onToggleMaster}
+                        onToggleImportant={onToggleImportant}
                         isReverse={isReverse}
                       />
                     ))}
@@ -291,7 +325,10 @@ export const TopicView: React.FC<TopicViewProps> = ({
                         key={w.id}
                         item={w}
                         isMastered={masteredIds.has(w.id)}
+                        isImportant={isLoggedIn && importantIds.has(w.id)}
+                        isLoggedIn={isLoggedIn}
                         onToggleMaster={onToggleMaster}
+                        onToggleImportant={onToggleImportant}
                         isReverse={isReverse}
                       />
                     ))}
@@ -315,7 +352,10 @@ export const TopicView: React.FC<TopicViewProps> = ({
                         key={w.id}
                         item={w}
                         isMastered={masteredIds.has(w.id)}
+                        isImportant={isLoggedIn && importantIds.has(w.id)}
+                        isLoggedIn={isLoggedIn}
                         onToggleMaster={onToggleMaster}
+                        onToggleImportant={onToggleImportant}
                         isReverse={isReverse}
                       />
                     ))}

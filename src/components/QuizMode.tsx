@@ -9,7 +9,9 @@ import {
   XCircle,
   Sparkles,
   ShieldCheck,
-  ArrowRight
+  ArrowRight,
+  Bookmark,
+  Lock
 } from 'lucide-react';
 import type { VocabularyWord, TestFilterMode } from '../data/types';
 import { parseGermanWord, speakGerman } from '../utils/vocab';
@@ -18,10 +20,13 @@ import { getDistractors, getGermanDistractors } from '../data/vocabData';
 interface QuizModeProps {
   vocabList: VocabularyWord[];
   masteredIds: Set<string>;
+  importantIds: Set<string>;
+  isLoggedIn: boolean;
   isReverse?: boolean;
   onRemember: (itemId: string) => void;
   onUnremember?: (itemId: string) => void;
   onRecordResult?: (wordId: string, passed: boolean) => void;
+  onRequireAuth?: (reason?: string) => void;
 }
 
 // Pure deterministic shuffle
@@ -49,10 +54,13 @@ function wordSeed(wordId: string): number {
 export const QuizMode: React.FC<QuizModeProps> = ({
   vocabList,
   masteredIds,
+  importantIds,
+  isLoggedIn,
   isReverse = false,
   onRemember,
   onUnremember,
   onRecordResult,
+  onRequireAuth,
 }) => {
   const [testMode, setTestMode] = useState<TestFilterMode>('all');
   const [sessionSeed, setSessionSeed] = useState(1);
@@ -81,9 +89,11 @@ export const QuizMode: React.FC<QuizModeProps> = ({
       list = vocabList.filter(w => masteredIds.has(w.id));
     } else if (testMode === 'unlearned') {
       list = vocabList.filter(w => !masteredIds.has(w.id));
+    } else if (testMode === 'important') {
+      list = vocabList.filter(w => importantIds.has(w.id));
     }
     return pureShuffle(list, sessionSeed);
-  }, [vocabList, testMode, sessionSeed, masteredIds]);
+  }, [vocabList, testMode, sessionSeed, masteredIds, importantIds]);
 
   // Safely clamp index so it never points past the end
   const safeIndex = Math.max(0, Math.min(currentIndex, Math.max(0, quizQueue.length - 1)));
@@ -101,6 +111,10 @@ export const QuizMode: React.FC<QuizModeProps> = ({
   }, [currentWord, isReverse]);
 
   const handleModeChange = (mode: TestFilterMode) => {
+    if (mode === 'important' && !isLoggedIn) {
+      onRequireAuth?.('Sign in to test your saved important words!');
+      return;
+    }
     setTestMode(mode);
     setSessionSeed(s => s + 1);
     setCurrentIndex(0);
@@ -153,6 +167,7 @@ export const QuizMode: React.FC<QuizModeProps> = ({
   };
 
   const rememberedCount = vocabList.filter(w => masteredIds.has(w.id)).length;
+  const importantCount = isLoggedIn ? vocabList.filter(w => importantIds.has(w.id)).length : 0;
 
   // Empty state (e.g. retention test when no words remembered yet)
   if (quizQueue.length === 0) {
@@ -182,6 +197,20 @@ export const QuizMode: React.FC<QuizModeProps> = ({
                 Test Unlearned ({vocabList.length - rememberedCount})
               </button>
             </div>
+          </>
+        ) : testMode === 'important' ? (
+          <>
+            <h3>No important words saved in this selection yet!</h3>
+            <p>
+              Bookmark words in "Learn by Topic" or "Flashcards" to test them here.
+            </p>
+            <button
+              type="button"
+              className="mode-btn active"
+              onClick={() => handleModeChange('all')}
+            >
+              Test All Words ({vocabList.length})
+            </button>
           </>
         ) : (
           <>
@@ -281,6 +310,24 @@ export const QuizMode: React.FC<QuizModeProps> = ({
           onClick={() => handleModeChange('unlearned')}
         >
           <span>Unlearned Only ({vocabList.length - rememberedCount})</span>
+        </button>
+        <button
+          type="button"
+          className={`quiz-tab-btn ${testMode === 'important' ? 'active' : ''}`}
+          onClick={() => handleModeChange('important')}
+          title={isLoggedIn ? 'Test only your saved important words' : 'Sign in to test important words'}
+        >
+          {isLoggedIn ? (
+            <>
+              <Bookmark size={15} />
+              <span>Important ({importantCount})</span>
+            </>
+          ) : (
+            <>
+              <Lock size={15} />
+              <span>Important</span>
+            </>
+          )}
         </button>
       </div>
 

@@ -1,19 +1,25 @@
 import React, { useState } from 'react';
-import { Volume2, Check, Sparkles } from 'lucide-react';
+import { Volume2, Check, Sparkles, Bookmark, Lock } from 'lucide-react';
 import type { VocabularyWord } from '../data/types';
 import { parseGermanWord, speakGerman } from '../utils/vocab';
 
 interface VocabularyCardProps {
   item: VocabularyWord;
   isMastered: boolean;
+  isImportant?: boolean;
+  isLoggedIn?: boolean;
   onToggleMaster: (itemId: string, e: React.MouseEvent) => void;
+  onToggleImportant?: (itemId: string, e: React.MouseEvent) => void;
   isReverse?: boolean;
 }
 
 export const VocabularyCard: React.FC<VocabularyCardProps> = ({
   item,
   isMastered,
+  isImportant = false,
+  isLoggedIn = false,
   onToggleMaster,
+  onToggleImportant,
   isReverse = false
 }) => {
   const [isFlipped, setIsFlipped] = useState(false);
@@ -21,7 +27,7 @@ export const VocabularyCard: React.FC<VocabularyCardProps> = ({
 
   return (
     <div
-      className={`vocab-card ${isMastered ? 'mastered' : ''} ${gender || ''}`}
+      className={`vocab-card ${isMastered ? 'mastered' : ''} ${isImportant ? 'important-saved' : ''} ${gender || ''}`}
       onClick={() => setIsFlipped(!isFlipped)}
     >
       <div className="card-top-bar">
@@ -30,16 +36,40 @@ export const VocabularyCard: React.FC<VocabularyCardProps> = ({
           {gender && <span className={`gender-tag ${gender}`}>{gender}</span>}
         </div>
 
-        <button
-          type="button"
-          className={`master-btn ${isMastered ? 'is-mastered' : ''}`}
-          onClick={(e) => onToggleMaster(item.id, e)}
-          title={isMastered ? 'Remembered! Click to reset' : 'Mark as remembered'}
-          aria-label={isMastered ? 'Remembered' : 'Mark as remembered'}
-        >
-          <Check size={16} />
-          {isMastered && <span className="master-btn-label">Remembered</span>}
-        </button>
+        <div className="card-top-actions">
+          {onToggleImportant && (
+            <button
+              type="button"
+              className={`important-btn ${isImportant ? 'is-important' : ''}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleImportant(item.id, e);
+              }}
+              title={
+                isLoggedIn
+                  ? isImportant
+                    ? 'Saved for later revision! Click to remove'
+                    : 'Save word as important for later revision'
+                  : 'Sign in to save important words for later revision'
+              }
+              aria-label={isImportant ? 'Remove from important words' : 'Save as important word'}
+            >
+              <Bookmark size={15} fill={isImportant ? 'currentColor' : 'none'} />
+              {!isLoggedIn && <Lock size={11} className="important-lock-icon" />}
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`master-btn ${isMastered ? 'is-mastered' : ''}`}
+            onClick={(e) => onToggleMaster(item.id, e)}
+            title={isMastered ? 'Remembered! Click to reset' : 'Mark as remembered'}
+            aria-label={isMastered ? 'Remembered' : 'Mark as remembered'}
+          >
+            <Check size={16} />
+            {isMastered && <span className="master-btn-label">Remembered</span>}
+          </button>
+        </div>
       </div>
 
       <div className="card-primary-content">

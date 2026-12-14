@@ -12,7 +12,7 @@ import {
   Gamepad2,
   Lock
 } from 'lucide-react';
-import { levels, topicById } from './data/vocabData';
+import { levels, topicById, wordById } from './data/vocabData';
 import type { LevelKey, StudyMode, TopicData, VocabularyWord } from './data/types';
 import { useAuth } from './services/useAuth';
 import {
@@ -23,6 +23,7 @@ import {
   syncWordRemembered,
   syncWordImportant,
   clearUserImportantWords,
+  replaceUserImportantWords,
   recordQuizResult,
   resetAllUserProgress,
 } from './services/progressService';
@@ -30,6 +31,7 @@ import { AuthModal } from './components/AuthModal';
 import { StatsDashboard } from './components/StatsDashboard';
 import { TopicSelector } from './components/TopicSelector';
 import { TopicView } from './components/TopicView';
+import { VocabularyCard } from './components/VocabularyCard';
 import { FlashcardDeck } from './components/FlashcardDeck';
 import { QuizMode } from './components/QuizMode';
 import { ImportantWordsView } from './components/ImportantWordsView';
@@ -56,6 +58,7 @@ function App() {
   // Study mode
   const [mode, setMode] = useState<StudyMode>('cards');
   const [gameUseImportant, setGameUseImportant] = useState(false);
+  const [gameImportantScope, setGameImportantScope] = useState<LevelKey | 'all' | null>(null);
 
   // Translation direction
   const [isReverse, setIsReverse] = useState<boolean>(() => {
@@ -164,6 +167,9 @@ function App() {
   const handleSelectLevel = (newLevel: LevelKey) => {
     setLevelKey(newLevel);
     setSelectedTopicId(levels[newLevel].topics[0]?.id || 'all');
+    if (gameImportantScope !== null && gameImportantScope !== 'all') {
+      setGameImportantScope(newLevel);
+    }
   };
 
   // Get active topic
@@ -182,6 +188,12 @@ function App() {
   const masteredInCurrentLevel = useMemo(() => {
     return currentLevelInfo.words.filter(w => masteredIds.has(w.id)).length;
   }, [currentLevelInfo, masteredIds]);
+
+  // Saved important words in active level (across all topics of this level)
+  const savedWordsInCurrentLevel: VocabularyWord[] = useMemo(() => {
+    if (!isLoggedIn) return [];
+    return currentLevelInfo.words.filter(w => importantIds.has(w.id));
+  }, [isLoggedIn, currentLevelInfo, importantIds]);
 
   // Mark a word as remembered (e.g. from Quiz or Flashcards)
   const handleRememberWord = async (wordId: string) => {
@@ -224,10 +236,22 @@ function App() {
     }
   };
 
-  const handleClearAllImportant = async () => {
+  const handleClearImportantScope = async (target: LevelKey | 'all') => {
     if (!user) return;
-    await clearUserImportantWords(user.uid);
-    setCloudImportantIds(new Set());
+    if (target === 'all') {
+      await clearUserImportantWords(user.uid);
+      setCloudImportantIds(new Set());
+      return;
+    }
+    const nextSet = new Set<string>();
+    cloudImportantIds.forEach((id) => {
+      const w = wordById.get(id);
+      if (!w || w.level !== target) {
+        nextSet.add(id);
+      }
+    });
+    await replaceUserImportantWords(user.uid, nextSet);
+    setCloudImportantIds(nextSet);
   };
 
   const handleLogout = async () => {
@@ -389,6 +413,7 @@ function App() {
               className={`mode-btn ${mode === 'game' ? 'active' : ''}`}
               onClick={() => {
                 setGameUseImportant(false);
+                setGameImportantScope(null);
                 setMode('game');
               }}
             >
@@ -399,11 +424,15 @@ function App() {
               type="button"
               className={`mode-btn ${mode === 'important' ? 'active' : ''}`}
               onClick={() => setMode('important')}
-              title={isLoggedIn ? 'Revise your saved important words' : 'Sign in to use Saved Important Words'}
+              title={
+                isLoggedIn
+                  ? `Revise all saved words in ${currentLevelInfo.badge} (${savedWordsInCurrentLevel.length})`
+                  : 'Sign in to use Saved Important Words'
+              }
             >
               {isLoggedIn ? <Bookmark size={17} /> : <Lock size={16} />}
               <span>
-                Saved Words{isLoggedIn ? ` (${importantIds.size})` : ''}
+                Saved Words{isLoggedIn ? ` (${savedWordsInCurrentLevel.length})` : ''}
               </span>
             </button>
 
@@ -446,13 +475,79 @@ function App() {
                   isReverse={isReverse}
                   onOpenFlashcards={() => setMode('flashcards')}
                   onOpenTest={() => setMode('quiz')}
+                  levelBadge={currentLevelInfo.badge}
+                  levelImportantCount={savedWordsInCurrentLevel.length}
+                  onOpenLevelSaved={() => setMode('important')}
                 />
               ) : (
                 <div className="all-topics-view">
                   <div className="all-topics-banner">
-                    <h2>All Topics in {currentLevelInfo.badge} ({currentLevelInfo.topics.length} Topics)</h2>
-                    <p>Select any topic above to explore its structured vocabulary by part of speech.</p>
+                    <div>
+                      <h2>All Topics in {currentLevelInfo.badge} ({currentLevelInfo.topics.length} Topics)</h2>
+                      <p>
+                        Explore any topic above, or revise all {currentLevelInfo.badge} saved words and flashcards in one place.
+                      </p>
+                    </div>
+                    <div className="all-topics-actions">
+                      <button
+                        type="button"
+                        className="topic-action-btn flashcards-btn"
+                        onClick={() => setMode('flashcards')}
+                      >
+                        <BookOpen size={16} /> Flashcards (All)
+                      </button>
+                      <button
+                        type="button"
+                        className="topic-action-btn test-btn"
+                        onClick={() => setMode('quiz')}
+                      >
+                        <HelpCircle size={16} /> Test All
+                      </button>
+                      <button
+                        type="button"
+                        className="topic-action-btn level-saved-jump-btn"
+                        onClick={() => setMode('important')}
+                      >
+                        <Bookmark size={16} fill={savedWordsInCurrentLevel.length > 0 ? 'currentColor' : 'none'} />
+                        <span>
+                          {isLoggedIn
+                            ? `Revise Saved (${savedWordsInCurrentLevel.length})`
+                            : 'Saved Words'}
+                        </span>
+                      </button>
+                    </div>
                   </div>
+
+                  {isLoggedIn && savedWordsInCurrentLevel.length > 0 && (
+                    <div className="all-topics-saved-section">
+                      <div className="all-topics-saved-header">
+                        <h3>
+                          <Bookmark size={18} fill="currentColor" /> Saved Words in {currentLevelInfo.badge} ({savedWordsInCurrentLevel.length})
+                        </h3>
+                        <button
+                          type="button"
+                          className="cat-pill level-saved-jump-btn"
+                          onClick={() => setMode('important')}
+                        >
+                          Open Flashcards & Quiz Hub →
+                        </button>
+                      </div>
+                      <div className="vocab-cards-grid">
+                        {savedWordsInCurrentLevel.map((w) => (
+                          <VocabularyCard
+                            key={w.id}
+                            item={w}
+                            isMastered={masteredIds.has(w.id)}
+                            isImportant={true}
+                            isLoggedIn={isLoggedIn}
+                            onToggleMaster={handleToggleMaster}
+                            onToggleImportant={handleToggleImportant}
+                            isReverse={isReverse}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </>
@@ -469,6 +564,9 @@ function App() {
               onToggleImportant={handleToggleImportant}
               onRequireAuth={(reason) => openAuthModal(reason)}
               isReverse={isReverse}
+              levelBadge={currentLevelInfo.badge}
+              levelImportantCount={savedWordsInCurrentLevel.length}
+              onOpenLevelSaved={() => setMode('important')}
             />
           )}
 
@@ -484,12 +582,15 @@ function App() {
               onUnremember={handleUnrememberWord}
               onRecordResult={handleRecordQuizResult}
               onRequireAuth={(reason) => openAuthModal(reason)}
+              levelBadge={currentLevelInfo.badge}
+              levelImportantCount={savedWordsInCurrentLevel.length}
+              onOpenLevelSaved={() => setMode('important')}
             />
           )}
 
           {mode === 'game' && (
             <TopicQuizGame
-              key={`game_${levelKey}_${gameUseImportant ? 'imp' : 'topics'}`}
+              key={`game_${levelKey}_${gameUseImportant ? `imp_${gameImportantScope || levelKey}` : 'topics'}`}
               currentLevel={currentLevelInfo}
               initialTopicId={selectedTopicId}
               isReverse={isReverse}
@@ -498,6 +599,7 @@ function App() {
               onToggleImportant={handleToggleImportant}
               onRecordResult={handleRecordQuizResult}
               initialUseImportant={gameUseImportant}
+              importantScope={gameImportantScope || levelKey}
             />
           )}
 
@@ -505,14 +607,19 @@ function App() {
             <ImportantWordsView
               isLoggedIn={isLoggedIn}
               activeLevel={levelKey}
+              onSelectLevel={handleSelectLevel}
               importantIds={importantIds}
               masteredIds={masteredIds}
               isReverse={isReverse}
               onToggleMaster={handleToggleMaster}
               onToggleImportant={handleToggleImportant}
-              onClearAllImportant={handleClearAllImportant}
+              onRemember={handleRememberWord}
+              onUnremember={handleUnrememberWord}
+              onRecordQuizResult={handleRecordQuizResult}
+              onClearImportantScope={handleClearImportantScope}
               onRequireAuth={(reason) => openAuthModal(reason)}
-              onStartImportantQuizGame={() => {
+              onStartImportantQuizGame={(quizScope) => {
+                setGameImportantScope(quizScope);
                 setGameUseImportant(true);
                 setMode('game');
               }}

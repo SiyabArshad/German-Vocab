@@ -27,6 +27,11 @@ interface QuizModeProps {
   onUnremember?: (itemId: string) => void;
   onRecordResult?: (wordId: string, passed: boolean) => void;
   onRequireAuth?: (reason?: string) => void;
+  hideImportantTab?: boolean;
+  initialTestMode?: TestFilterMode;
+  levelBadge?: string;
+  levelImportantCount?: number;
+  onOpenLevelSaved?: () => void;
 }
 
 // Pure deterministic shuffle
@@ -61,8 +66,13 @@ export const QuizMode: React.FC<QuizModeProps> = ({
   onUnremember,
   onRecordResult,
   onRequireAuth,
+  hideImportantTab = false,
+  initialTestMode = 'all',
+  levelBadge,
+  levelImportantCount = 0,
+  onOpenLevelSaved,
 }) => {
-  const [testMode, setTestMode] = useState<TestFilterMode>('all');
+  const [testMode, setTestMode] = useState<TestFilterMode>(initialTestMode);
   const [sessionSeed, setSessionSeed] = useState(1);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
@@ -204,13 +214,27 @@ export const QuizMode: React.FC<QuizModeProps> = ({
             <p>
               Bookmark words in "Learn by Topic" or "Flashcards" to test them here.
             </p>
-            <button
-              type="button"
-              className="mode-btn active"
-              onClick={() => handleModeChange('all')}
-            >
-              Test All Words ({vocabList.length})
-            </button>
+            <div style={{ display: 'flex', gap: '10px', marginTop: '14px', justifyContent: 'center', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="mode-btn active"
+                onClick={() => handleModeChange('all')}
+              >
+                Test All Words ({vocabList.length})
+              </button>
+              {onOpenLevelSaved && levelImportantCount > 0 && (
+                <button
+                  type="button"
+                  className="mode-btn level-saved-jump-btn"
+                  onClick={onOpenLevelSaved}
+                >
+                  <Bookmark size={15} fill="currentColor" />
+                  <span>
+                    Test All {levelBadge || 'Level'} Saved ({levelImportantCount})
+                  </span>
+                </button>
+              )}
+            </div>
           </>
         ) : (
           <>
@@ -311,24 +335,37 @@ export const QuizMode: React.FC<QuizModeProps> = ({
         >
           <span>Unlearned Only ({vocabList.length - rememberedCount})</span>
         </button>
-        <button
-          type="button"
-          className={`quiz-tab-btn ${testMode === 'important' ? 'active' : ''}`}
-          onClick={() => handleModeChange('important')}
-          title={isLoggedIn ? 'Test only your saved important words' : 'Sign in to test important words'}
-        >
-          {isLoggedIn ? (
-            <>
-              <Bookmark size={15} />
-              <span>Important ({importantCount})</span>
-            </>
-          ) : (
-            <>
-              <Lock size={15} />
-              <span>Important</span>
-            </>
-          )}
-        </button>
+        {!hideImportantTab && (
+          <button
+            type="button"
+            className={`quiz-tab-btn ${testMode === 'important' ? 'active' : ''}`}
+            onClick={() => handleModeChange('important')}
+            title={isLoggedIn ? 'Test only your saved important words' : 'Sign in to test important words'}
+          >
+            {isLoggedIn ? (
+              <>
+                <Bookmark size={15} />
+                <span>Important ({importantCount})</span>
+              </>
+            ) : (
+              <>
+                <Lock size={15} />
+                <span>Important</span>
+              </>
+            )}
+          </button>
+        )}
+        {!hideImportantTab && isLoggedIn && onOpenLevelSaved && levelImportantCount > importantCount && (
+          <button
+            type="button"
+            className="quiz-tab-btn level-saved-jump-btn"
+            onClick={onOpenLevelSaved}
+            title={`Revise and test all saved words across ${levelBadge || 'this level'}`}
+          >
+            <Bookmark size={15} fill="currentColor" />
+            <span>All {levelBadge} Saved ({levelImportantCount})</span>
+          </button>
+        )}
       </div>
 
       {/* Progress & Streak Bar */}

@@ -3,6 +3,8 @@ import {
   setDoc,
   onSnapshot,
   serverTimestamp,
+  arrayUnion,
+  arrayRemove,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import type { WordReviewData } from '../data/types';
@@ -250,7 +252,7 @@ export async function syncWordImportant(
     await setDoc(
       userRef,
       {
-        importantIds: Array.from(nextSet),
+        importantIds: isImportant ? arrayUnion(wordId) : arrayRemove(wordId),
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -260,6 +262,29 @@ export async function syncWordImportant(
   }
 
   return nextSet;
+}
+
+/**
+ * Replace saved important words with an updated set (e.g. after clearing a single level)
+ */
+export async function replaceUserImportantWords(
+  userId: string,
+  nextIds: Set<string>
+): Promise<void> {
+  saveLocalImportantIds(nextIds, userId);
+  try {
+    const userRef = doc(db, 'users', userId);
+    await setDoc(
+      userRef,
+      {
+        importantIds: Array.from(nextIds),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn('Failed to update important words in Firestore:', err);
+  }
 }
 
 /**

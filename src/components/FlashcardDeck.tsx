@@ -23,6 +23,10 @@ interface FlashcardDeckProps {
   onRequireAuth: (reason?: string) => void;
   isReverse?: boolean;
   initialFilterMode?: 'all' | 'unlearned' | 'remembered' | 'important';
+  hideImportantFilter?: boolean;
+  levelBadge?: string;
+  levelImportantCount?: number;
+  onOpenLevelSaved?: () => void;
 }
 
 export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
@@ -35,6 +39,10 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
   onRequireAuth,
   isReverse = false,
   initialFilterMode = 'all',
+  hideImportantFilter = false,
+  levelBadge,
+  levelImportantCount = 0,
+  onOpenLevelSaved,
 }) => {
   const [filterMode, setFilterMode] = useState<'all' | 'unlearned' | 'remembered' | 'important'>(initialFilterMode);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -79,6 +87,11 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
     setIsFlipped(false);
   };
 
+  const topicImportantCount = useMemo(
+    () => vocabList.filter(w => importantIds.has(w.id)).length,
+    [vocabList, importantIds]
+  );
+
   if (deck.length === 0) {
     return (
       <div className="flashcard-empty-state">
@@ -91,13 +104,27 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
             ? 'You have not saved any important words in this selection yet. Tap the bookmark button on any word to save it for later revision.'
             : 'No matching vocabulary found.'}
         </p>
-        <button
-          type="button"
-          className="mode-btn active"
-          onClick={() => handleFilterChange('all')}
-        >
-          Show All Flashcards ({vocabList.length})
-        </button>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+          <button
+            type="button"
+            className="mode-btn active"
+            onClick={() => handleFilterChange('all')}
+          >
+            Show All Flashcards ({vocabList.length})
+          </button>
+          {filterMode === 'important' && onOpenLevelSaved && levelImportantCount > 0 && (
+            <button
+              type="button"
+              className="mode-btn level-saved-jump-btn"
+              onClick={onOpenLevelSaved}
+            >
+              <Bookmark size={15} fill="currentColor" />
+              <span>
+                Revise All {levelBadge || 'Level'} Saved ({levelImportantCount})
+              </span>
+            </button>
+          )}
+        </div>
       </div>
     );
   }
@@ -157,22 +184,35 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
           >
             Remembered ({vocabList.filter(w => masteredIds.has(w.id)).length})
           </button>
-          <button
-            type="button"
-            className={`fc-filter-btn fc-important-filter ${filterMode === 'important' ? 'active' : ''}`}
-            onClick={() => handleFilterChange('important')}
-            title={isLoggedIn ? 'Revise only important saved words' : 'Sign in to revise important words'}
-          >
-            {isLoggedIn ? (
-              <>
-                <Bookmark size={13} /> Important ({vocabList.filter(w => importantIds.has(w.id)).length})
-              </>
-            ) : (
-              <>
-                <Lock size={13} /> Important
-              </>
-            )}
-          </button>
+          {!hideImportantFilter && (
+            <button
+              type="button"
+              className={`fc-filter-btn fc-important-filter ${filterMode === 'important' ? 'active' : ''}`}
+              onClick={() => handleFilterChange('important')}
+              title={isLoggedIn ? 'Revise only important saved words' : 'Sign in to revise important words'}
+            >
+              {isLoggedIn ? (
+                <>
+                  <Bookmark size={13} /> Important ({topicImportantCount})
+                </>
+              ) : (
+                <>
+                  <Lock size={13} /> Important
+                </>
+              )}
+            </button>
+          )}
+          {!hideImportantFilter && isLoggedIn && onOpenLevelSaved && levelImportantCount > topicImportantCount && (
+            <button
+              type="button"
+              className="fc-filter-btn level-saved-jump-btn"
+              onClick={onOpenLevelSaved}
+              title={`Revise all saved words across ${levelBadge || 'this level'}`}
+            >
+              <Bookmark size={13} fill="currentColor" />
+              <span>All {levelBadge} Saved ({levelImportantCount})</span>
+            </button>
+          )}
         </div>
 
         <button

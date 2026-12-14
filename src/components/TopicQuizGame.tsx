@@ -16,7 +16,7 @@ import {
   ArrowRight,
   SlidersHorizontal,
 } from 'lucide-react';
-import type { LevelInfo, TopicData, VocabularyWord } from '../data/types';
+import type { LevelInfo, LevelKey, TopicData, VocabularyWord } from '../data/types';
 import { getDistractors, getGermanDistractors, wordById } from '../data/vocabData';
 import { parseGermanWord, speakGerman } from '../utils/vocab';
 
@@ -29,6 +29,7 @@ interface TopicQuizGameProps {
   onToggleImportant: (wordId: string, e?: React.MouseEvent) => void;
   onRecordResult?: (wordId: string, passed: boolean) => void;
   initialUseImportant?: boolean;
+  importantScope?: LevelKey | 'all';
 }
 
 type QuestionOutcome = 'correct' | 'wrong' | 'missed';
@@ -48,6 +49,8 @@ interface QuestionLog {
 }
 
 const QUESTION_TIME_MS = 5000;
+const AUTO_ADVANCE_CORRECT_MS = 750;
+const AUTO_ADVANCE_REVIEW_MS = 1200;
 
 function shuffleArray<T>(items: T[]): T[] {
   const arr = [...items];
@@ -69,7 +72,9 @@ export const TopicQuizGame: React.FC<TopicQuizGameProps> = ({
   onToggleImportant,
   onRecordResult,
   initialUseImportant = false,
+  importantScope,
 }) => {
+  const activeImportantScope = importantScope ?? currentLevel.key;
   const [phase, setPhase] = useState<'setup' | 'playing' | 'finished'>('setup');
   const [topicSearch, setTopicSearch] = useState('');
   const [useImportantOnly, setUseImportantOnly] = useState(
@@ -106,10 +111,12 @@ export const TopicQuizGame: React.FC<TopicQuizGameProps> = ({
     const list: VocabularyWord[] = [];
     importantIds.forEach((id) => {
       const w = wordById.get(id);
-      if (w) list.push(w);
+      if (w && (activeImportantScope === 'all' || w.level === activeImportantScope)) {
+        list.push(w);
+      }
     });
     return list;
-  }, [isLoggedIn, importantIds]);
+  }, [isLoggedIn, importantIds, activeImportantScope]);
 
   const filteredTopics: TopicData[] = useMemo(() => {
     const q = topicSearch.trim().toLowerCase();
@@ -290,6 +297,30 @@ export const TopicQuizGame: React.FC<TopicQuizGameProps> = ({
     setCurrentIndex((prev) => prev + 1);
   };
 
+  // Automatically advance to the next question after answer or timeout
+  useEffect(() => {
+    if (phase !== 'playing' || outcome === null) {
+      return;
+    }
+
+    const delay =
+      outcome === 'correct' ? AUTO_ADVANCE_CORRECT_MS : AUTO_ADVANCE_REVIEW_MS;
+
+    const timeoutId = window.setTimeout(() => {
+      if (currentIndex + 1 >= questions.length) {
+        setPhase('finished');
+      } else {
+        resolvedRef.current = false;
+        setOutcome(null);
+        setSelectedOption(null);
+        setRemainingMs(QUESTION_TIME_MS);
+        setCurrentIndex((prev) => prev + 1);
+      }
+    }, delay);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [phase, outcome, currentIndex, questions.length]);
+
   // Keyboard shortcuts (1-4 / A-D to answer, Enter / Space for next)
   useEffect(() => {
     if (phase !== 'playing' || !currentQuestion) return;
@@ -389,7 +420,7 @@ export const TopicQuizGame: React.FC<TopicQuizGameProps> = ({
                 onClick={() => setUseImportantOnly((v) => !v)}
               >
                 <Bookmark size={13} fill={useImportantOnly ? 'currentColor' : 'none'} />
-                Saved Important ({savedImportantWords.length})
+                Saved {activeImportantScope === 'all' ? 'All Levels' : currentLevel.badge} ({savedImportantWords.length})
               </button>
             )}
             <button type="button" className="cat-pill" onClick={handleSelectAllTopics}>
@@ -428,8 +459,13 @@ export const TopicQuizGame: React.FC<TopicQuizGameProps> = ({
           <div className="game-important-banner">
             <Bookmark size={20} fill="currentColor" />
             <div>
-              <strong>Playing with your Saved Important Words</strong>
-              <p>{savedImportantWords.length} words from your personal revision list will be randomly quizzed.</p>
+              <strong>
+                Playing with your {activeImportantScope === 'all' ? 'All Levels' : currentLevel.badge} Saved Words
+              </strong>
+              <p>
+                {savedImportantWords.length} saved words across{' '}
+                {activeImportantScope === 'all' ? 'all levels' : `${currentLevel.badge} topics`} will be randomly quizzed.
+              </p>
             </div>
           </div>
         )}
@@ -754,6 +790,12 @@ export const TopicQuizGame: React.FC<TopicQuizGameProps> = ({
             </div>
 
             <div className="feedback-actions">
+              <span className="game-auto-advance-hint">
+                {currentIndex + 1 >= questions.length
+                  ? 'Finishing game...'
+                  : 'Next question automatically...'}
+              </span>
+
               <button
                 type="button"
                 className={`important-btn ${isLoggedIn && importantIds.has(word.id) ? 'is-important' : ''}`}
@@ -780,7 +822,7 @@ export const TopicQuizGame: React.FC<TopicQuizGameProps> = ({
                 className="next-question-btn"
                 onClick={handleNextQuestion}
               >
-                <span>{currentIndex + 1 >= questions.length ? 'Finish Game' : 'Next Question'}</span>
+                <span>{currentIndex + 1 >= questions.length ? 'Finish Now' : 'Skip'}</span>
                 <ArrowRight size={18} />
               </button>
             </div>

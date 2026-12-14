@@ -24,6 +24,9 @@ interface TopicViewProps {
   isReverse?: boolean;
   onOpenFlashcards: () => void;
   onOpenTest: () => void;
+  levelBadge?: string;
+  levelImportantCount?: number;
+  onOpenLevelSaved?: () => void;
 }
 
 export const TopicView: React.FC<TopicViewProps> = ({
@@ -36,6 +39,9 @@ export const TopicView: React.FC<TopicViewProps> = ({
   isReverse = false,
   onOpenFlashcards,
   onOpenTest,
+  levelBadge,
+  levelImportantCount = 0,
+  onOpenLevelSaved,
 }) => {
   const [viewTab, setViewTab] = useState<'vocab' | 'context'>('vocab');
   const [activeCategory, setActiveCategory] = useState<CategoryFilter>('all');
@@ -207,10 +213,21 @@ export const TopicView: React.FC<TopicViewProps> = ({
                   type="button"
                   className={`cat-pill cat-important ${onlyImportant ? 'active' : ''}`}
                   onClick={() => setOnlyImportant(prev => !prev)}
-                  title="Show only important words saved for later revision"
+                  title="Show only important words saved in this topic"
                 >
                   <Bookmark size={13} fill={onlyImportant ? 'currentColor' : 'none'} />
-                  Important ({importantInTopicCount})
+                  In This Topic ({importantInTopicCount})
+                </button>
+              )}
+              {isLoggedIn && onOpenLevelSaved && levelImportantCount > 0 && (
+                <button
+                  type="button"
+                  className="cat-pill level-saved-jump-btn"
+                  onClick={onOpenLevelSaved}
+                  title={`Revise all saved words across ${levelBadge || 'this level'} in one place`}
+                >
+                  <Bookmark size={13} fill="currentColor" />
+                  All {levelBadge} Saved ({levelImportantCount})
                 </button>
               )}
             </div>
@@ -246,6 +263,17 @@ export const TopicView: React.FC<TopicViewProps> = ({
                   ? 'No important words saved in this topic yet. Click the bookmark icon on any word to save it.'
                   : 'Try searching for a different word or clearing your filter.'}
               </p>
+              {onlyImportant && onOpenLevelSaved && levelImportantCount > 0 && (
+                <button
+                  type="button"
+                  className="mode-btn level-saved-jump-btn"
+                  style={{ marginTop: '12px' }}
+                  onClick={onOpenLevelSaved}
+                >
+                  <Bookmark size={15} fill="currentColor" />
+                  <span>View All {levelBadge} Saved Words ({levelImportantCount})</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="topic-sections-wrapper">
